@@ -221,9 +221,10 @@ func _build_ui() -> void:
 		open_quit_confirm()
 	)
 
-	# --- INLINE SLANTED IP STRIP (opens cleanly beside JOIN when clicked) ---
+	# --- INLINE SLANTED IP STRIP (opens cleanly below PAWN & DRAW logo when JOIN is clicked) ---
 	join_drawer = Node2D.new()
-	join_drawer.position = Vector2(610.0, 230.0)
+	join_drawer.position = Vector2(610.0, 412.0)
+	join_drawer.z_index = 12
 	join_drawer.visible = false
 	add_child(join_drawer)
 	join_drawer.draw.connect(func() -> void:
@@ -291,6 +292,7 @@ func _build_ui() -> void:
 	# --- ROOM CODE DISPLAY BOX (shown to Host while waiting on Relay!) ---
 	room_code_box = Node2D.new()
 	room_code_box.position = Vector2(610.0, 412.0)
+	room_code_box.z_index = 12
 	room_code_box.visible = false
 	add_child(room_code_box)
 	room_code_box.draw.connect(func() -> void:
