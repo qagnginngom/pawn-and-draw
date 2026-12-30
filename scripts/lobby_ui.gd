@@ -38,8 +38,17 @@ var btn_connect: PersonaButton = null
 var btn_net_toggle: PersonaButton = null
 var room_code_box: Node2D = null
 var lbl_room_code: Label = null
+var _lbl_room_ttl: Label = null
+var _room_ttl_left: float = 0.0
 var btn_copy_code: PersonaButton = null
 var _cur_room_code: String = ""
+var _open_rooms_panel: PersonaPanel = null
+var _open_rooms_vbox: VBoxContainer = null
+var _lbl_open_rooms_status: Label = null
+var _btn_refresh_rooms: PersonaButton = null
+var _rooms_http: HTTPRequest = null
+var _rooms_poll_timer: float = 0.0
+var _rooms_fetching: bool = false
 var btn_cancel: PersonaButton = null
 var lbl_status: Label = null
 var lbl_tip: Label = null
@@ -82,6 +91,17 @@ func _process(delta: float) -> void:
 			_wake_lbl_sec.text = GameSettings.text("wake_elapsed") % int(floor(_wake_elapsed))
 	if not visible:
 		return
+	if room_code_box != null and room_code_box.visible and _room_ttl_left > 0.0:
+		_room_ttl_left = maxf(0.0, _room_ttl_left - delta)
+		if _lbl_room_ttl != null:
+			var sec_left: int = int(ceil(_room_ttl_left))
+			_lbl_room_ttl.text = ("ROOM CODE  //  EXPIRES IN %ds" % sec_left) if GameSettings.is_en() else ("MÃ PHÒNG  //  CHỜ ĐỐI THỦ: %ds" % sec_left)
+			_lbl_room_ttl.add_theme_color_override("font_color", Color("#ff2a5f") if sec_left <= 10 else Color("#ffd447"))
+	if _join_open and not use_lan_mode and not _is_waiting:
+		_rooms_poll_timer += delta
+		if _rooms_poll_timer >= 2.5:
+			_rooms_poll_timer = 0.0
+			_fetch_open_rooms()
 	_title_time += delta
 	if _title_mark != null:
 		_title_mark.position = Vector2(round(930.0 + sin(_title_time * 1.1) * 2.0), round(250.0 + cos(_title_time * 1.4) * 2.0))
@@ -289,6 +309,53 @@ func _build_ui() -> void:
 	btn_connect.pressed.connect(_on_connect_pressed)
 	jr.add_child(btn_connect)
 
+	# --- OPEN ROOMS BROWSER (right below room code input inside join_drawer) ---
+	_open_rooms_panel = PersonaPanel.new()
+	_open_rooms_panel.position = Vector2(0.0, 84.0)
+	_open_rooms_panel.size = Vector2(540.0, 146.0)
+	_open_rooms_panel.configure(Color("#07152a"), Color("#00d8ff"), Color("#1a3b68"), Color("#00d8ff"), 12.0, Vector2(6.0, 6.0), false)
+	join_drawer.add_child(_open_rooms_panel)
+
+	var or_hdr: HBoxContainer = HBoxContainer.new()
+	or_hdr.position = Vector2(22.0, 10.0)
+	or_hdr.size = Vector2(496.0, 28.0)
+	_open_rooms_panel.add_child(or_hdr)
+
+	var or_title: Label = _make_label("PHÒNG ĐANG MỞ (TỰ CẬP NHẬT)", 12, Color("#00d8ff"), HORIZONTAL_ALIGNMENT_LEFT)
+	or_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	or_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	or_hdr.add_child(or_title)
+
+	_btn_refresh_rooms = PersonaButton.new()
+	_btn_refresh_rooms.custom_minimum_size = Vector2(108.0, 26.0)
+	_btn_refresh_rooms.size = Vector2(108.0, 26.0)
+	_btn_refresh_rooms.configure("↻ LÀM MỚI", Color("#0d2244"), Color("#00d8ff"), Color("#00d8ff"), Color("#00d8ff"), Color("#061021"), Color("#ffffff"), Color("#040b15"), 11, 6.0)
+	_btn_refresh_rooms.pressed.connect(func() -> void:
+		_fetch_open_rooms()
+	)
+	or_hdr.add_child(_btn_refresh_rooms)
+
+	var or_scroll: ScrollContainer = ScrollContainer.new()
+	or_scroll.position = Vector2(22.0, 42.0)
+	or_scroll.size = Vector2(496.0, 94.0)
+	or_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_open_rooms_panel.add_child(or_scroll)
+
+	_open_rooms_vbox = VBoxContainer.new()
+	_open_rooms_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_open_rooms_vbox.add_theme_constant_override("separation", 6)
+	or_scroll.add_child(_open_rooms_vbox)
+
+	_lbl_open_rooms_status = _make_label("Đang tìm phòng đang mở...", 12, Color("#9fd0f5"), HORIZONTAL_ALIGNMENT_CENTER)
+	_lbl_open_rooms_status.custom_minimum_size = Vector2(480.0, 40.0)
+	_lbl_open_rooms_status.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_open_rooms_vbox.add_child(_lbl_open_rooms_status)
+
+	_rooms_http = HTTPRequest.new()
+	_rooms_http.timeout = 10.0
+	_rooms_http.request_completed.connect(_on_open_rooms_http_completed)
+	add_child(_rooms_http)
+
 	# --- ROOM CODE DISPLAY BOX (shown to Host while waiting on Relay!) ---
 	room_code_box = Node2D.new()
 	room_code_box.position = Vector2(610.0, 412.0)
@@ -314,10 +381,10 @@ func _build_ui() -> void:
 		rcl.append(rpoly[0])
 		room_code_box.draw_polyline(rcl, Color("#00d8ff"), 2.5, false)
 	)
-	var rc_cap: Label = _make_label("MÃ PHÒNG  //  ROOM CODE", 12, Color("#9fd0f5"), HORIZONTAL_ALIGNMENT_LEFT)
-	rc_cap.position = Vector2(36.0, 10.0)
-	rc_cap.size = Vector2(280.0, 22.0)
-	room_code_box.add_child(rc_cap)
+	_lbl_room_ttl = _make_label("MÃ PHÒNG  //  CHỜ ĐỐI THỦ: 30s", 12, Color("#ffd447"), HORIZONTAL_ALIGNMENT_LEFT)
+	_lbl_room_ttl.position = Vector2(36.0, 10.0)
+	_lbl_room_ttl.size = Vector2(300.0, 22.0)
+	room_code_box.add_child(_lbl_room_ttl)
 
 	lbl_room_code = _make_label("-----", 38, Color("#ffd447"), HORIZONTAL_ALIGNMENT_LEFT)
 	lbl_room_code.add_theme_font_override("font", GameFontsScript.get_accent_font())
@@ -439,28 +506,26 @@ func _on_copy_room_code_pressed() -> void:
 
 func _build_wake_server_overlay() -> void:
 	_wake_overlay = Control.new()
-	_wake_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_wake_overlay.position = Vector2.ZERO
+	_wake_overlay.size = Vector2(1280.0, 720.0)
 	_wake_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
 	_wake_overlay.z_index = 40
 	_wake_overlay.visible = false
 	add_child(_wake_overlay)
 
 	var scrim: ColorRect = ColorRect.new()
-	scrim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	scrim.position = Vector2.ZERO
+	scrim.size = Vector2(1280.0, 720.0)
 	scrim.color = Color(0.02, 0.05, 0.11, 0.80)
 	scrim.mouse_filter = Control.MOUSE_FILTER_STOP
 	_wake_overlay.add_child(scrim)
 
-	var center: CenterContainer = CenterContainer.new()
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_wake_overlay.add_child(center)
-
 	var card: PersonaPanel = PersonaPanel.new()
+	card.position = Vector2(360.0, 244.0)
 	card.custom_minimum_size = Vector2(560.0, 232.0)
 	card.size = Vector2(560.0, 232.0)
 	card.configure(Color("#081428"), Color("#00d8ff"), Color("#1a3b68"), Color("#00d8ff"), 16.0, Vector2(8.0, 8.0), true)
-	center.add_child(card)
+	_wake_overlay.add_child(card)
 
 	var vb: VBoxContainer = VBoxContainer.new()
 	vb.position = Vector2(34.0, 22.0)
@@ -664,6 +729,11 @@ func _toggle_join_drawer() -> void:
 		_drawer_tween.parallel().tween_property(join_drawer, "modulate:a", 1.0, 0.14)
 		join_drawer.queue_redraw()
 		item_join.set_active_tab(true)
+		if _open_rooms_panel != null:
+			_open_rooms_panel.visible = not use_lan_mode
+		_rooms_poll_timer = 0.0
+		if not use_lan_mode:
+			_fetch_open_rooms()
 
 
 func _close_join_drawer() -> void:
@@ -671,6 +741,90 @@ func _close_join_drawer() -> void:
 	item_join.set_active_tab(false)
 	if join_drawer != null:
 		join_drawer.visible = false
+
+
+func _fetch_open_rooms() -> void:
+	if _rooms_http == null or _rooms_fetching or use_lan_mode:
+		return
+	_rooms_fetching = true
+	if _open_rooms_vbox != null and _open_rooms_vbox.get_child_count() == 0:
+		_set_open_rooms_message("Đang tải danh sách phòng...")
+	var err: Error = _rooms_http.request("https://pawn-and-draw-relay.onrender.com/rooms")
+	if err != OK:
+		_rooms_fetching = false
+		_set_open_rooms_message("Không thể tải danh sách phòng. Thử lại sau.")
+
+
+func _set_open_rooms_message(msg: String) -> void:
+	if _open_rooms_vbox == null:
+		return
+	for ch: Node in _open_rooms_vbox.get_children():
+		ch.queue_free()
+	var lbl: Label = _make_label(msg, 12, Color("#9fd0f5"), HORIZONTAL_ALIGNMENT_CENTER)
+	lbl.custom_minimum_size = Vector2(480.0, 48.0)
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_open_rooms_vbox.add_child(lbl)
+
+
+func _on_open_rooms_http_completed(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	_rooms_fetching = false
+	if not _join_open or use_lan_mode:
+		return
+	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:
+		_set_open_rooms_message("Máy chủ đang đánh thức... Bấm LÀM MỚI sau vài giây.")
+		return
+	var txt: String = body.get_string_from_utf8()
+	var parsed: Variant = JSON.parse_string(txt)
+	if not (parsed is Dictionary):
+		_set_open_rooms_message("Chưa có phòng nào đang mở.")
+		return
+	var d: Dictionary = parsed as Dictionary
+	var rooms_raw: Variant = d.get("rooms", [])
+	if not (rooms_raw is Array):
+		_set_open_rooms_message("Chưa có phòng nào đang mở.")
+		return
+	var rooms_arr: Array = rooms_raw as Array
+	if rooms_arr.is_empty():
+		_set_open_rooms_message("Chưa có phòng nào đang mở — bấm HOST để tạo phòng (30s)!")
+		return
+	if _open_rooms_vbox == null:
+		return
+	for ch: Node in _open_rooms_vbox.get_children():
+		ch.queue_free()
+	for item_v: Variant in rooms_arr:
+		if not (item_v is Dictionary):
+			continue
+		var item_d: Dictionary = item_v as Dictionary
+		var r_code: String = str(item_d.get("code", "")).to_upper()
+		var r_sec: int = int(item_d.get("remainingSec", 0))
+		if r_code == "":
+			continue
+		var row: HBoxContainer = HBoxContainer.new()
+		row.custom_minimum_size = Vector2(480.0, 34.0)
+		row.add_theme_constant_override("separation", 10)
+		_open_rooms_vbox.add_child(row)
+
+		var lbl_c: Label = _make_label("PHÒNG  %s" % r_code, 16, Color("#ffd447"), HORIZONTAL_ALIGNMENT_LEFT)
+		lbl_c.add_theme_font_override("font", GameFontsScript.get_accent_font())
+		lbl_c.custom_minimum_size = Vector2(180.0, 34.0)
+		lbl_c.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		row.add_child(lbl_c)
+
+		var lbl_t: Label = _make_label("Còn %ds" % maxi(1, r_sec), 13, Color("#ff2a5f") if r_sec <= 10 else Color("#9fd0f5"), HORIZONTAL_ALIGNMENT_LEFT)
+		lbl_t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lbl_t.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		row.add_child(lbl_t)
+
+		var btn_go: PersonaButton = PersonaButton.new()
+		btn_go.custom_minimum_size = Vector2(118.0, 32.0)
+		btn_go.size = Vector2(118.0, 32.0)
+		btn_go.configure("VÀO  ▶", Color("#00d8ff"), Color("#061021"), Color("#ffffff"), Color("#ffffff"), Color("#061021"), Color("#00d8ff"), Color("#040b15"), 13, 8.0)
+		var join_code_cap: String = r_code
+		btn_go.pressed.connect(func() -> void:
+			_close_join_drawer()
+			join_requested.emit(join_code_cap, false)
+		)
+		row.add_child(btn_go)
 
 
 func _on_net_toggle_pressed() -> void:
@@ -691,10 +845,14 @@ func _on_net_toggle_pressed() -> void:
 		sfx.play("select", 0.03)
 
 
-func show_room_code(code: String) -> void:
+func show_room_code(code: String, ttl_sec: int = 30) -> void:
 	_cur_room_code = code.to_upper()
+	_room_ttl_left = float(maxi(1, ttl_sec))
 	if lbl_room_code != null:
 		lbl_room_code.text = _cur_room_code
+	if _lbl_room_ttl != null:
+		_lbl_room_ttl.text = ("ROOM CODE  //  EXPIRES IN %ds" % ttl_sec) if GameSettings.is_en() else ("MÃ PHÒNG  //  CHỜ ĐỐI THỦ: %ds" % ttl_sec)
+		_lbl_room_ttl.add_theme_color_override("font_color", Color("#ffd447"))
 	if btn_copy_code != null:
 		btn_copy_code.set_text(GameSettings.text("copy_code"))
 	if room_code_box != null:
@@ -704,6 +862,7 @@ func show_room_code(code: String) -> void:
 
 func hide_room_code() -> void:
 	_cur_room_code = ""
+	_room_ttl_left = 0.0
 	if room_code_box != null:
 		room_code_box.visible = false
 

@@ -380,6 +380,7 @@ func _connect_multiplayer_signals() -> void:
 	ws_relay.room_joined.connect(_on_relay_room_joined)
 	ws_relay.peer_joined.connect(_on_relay_peer_joined)
 	ws_relay.peer_left.connect(_on_relay_peer_left)
+	ws_relay.room_expired.connect(_on_relay_room_expired)
 	ws_relay.relay_message.connect(_on_ws_relay_message)
 	ws_relay.relay_error.connect(_on_relay_error)
 	ws_relay.connection_failed.connect(_on_relay_error)
@@ -560,9 +561,24 @@ func _on_lobby_join_requested(target: String, use_lan: bool = false) -> void:
 func _on_relay_room_created(code: String) -> void:
 	if net_transport != NetTransport.TRANSPORT_RELAY:
 		return
+	var ttl_sec: int = ws_relay.last_room_ttl_sec if ws_relay != null else 30
 	lobby_ui.hide_wake_overlay()
-	lobby_ui.set_status("Đã tạo phòng %s! Gửi mã này cho đối thủ (bạn cầm TRẮNG)." % code, COL_YELLOW, true)
-	lobby_ui.show_room_code(code)
+	lobby_ui.set_status("Đã tạo phòng %s! Phòng mở trong %ds cho đối thủ vào (bạn cầm TRẮNG)." % [code, ttl_sec], COL_YELLOW, true)
+	lobby_ui.show_room_code(code, ttl_sec)
+
+
+func _on_relay_room_expired(message: String) -> void:
+	if net_transport != NetTransport.TRANSPORT_RELAY:
+		return
+	_close_enet_peer()
+	game_mode = GameMode.MODE_LOCAL
+	if lobby_ui != null:
+		lobby_ui.hide_wake_overlay()
+		lobby_ui.hide_room_code()
+	if in_lobby:
+		lobby_ui.reset_idle(message + " Bấm HOST để tạo phòng mới.")
+	else:
+		_show_lobby(message)
 
 
 func _on_relay_room_joined(code: String) -> void:

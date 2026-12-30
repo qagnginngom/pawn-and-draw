@@ -6,11 +6,31 @@ const WebSocket = require("ws");
 const PORT = Number(process.env.PORT) || 8080;
 const MAX_PAYLOAD_BYTES = 32 * 1024; // 32 KB limit per packet
 const HEARTBEAT_INTERVAL_MS = 25000;
+const ROOM_WAIT_TIMEOUT_MS = 30000; // Open room stays listed & joinable for at most 30s
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // Excludes confusing O, 0, I, 1
 const CODE_LENGTH = 5;
 
-/** @type {Map<string, { host: WebSocket | null, guest: WebSocket | null }>} */
+/** @type {Map<string, { host: WebSocket | null, guest: WebSocket | null, createdAt: number, expiresAt: number | null, expireTimer: NodeJS.Timeout | null }>} */
 const rooms = new Map();
+
+function getOpenRoomsList() {
+  const now = Date.now();
+  const list = [];
+  for (const [code, room] of rooms.entries()) {
+    if (
+      room.host &&
+      room.host.readyState === WebSocket.OPEN &&
+      !room.guest &&
+      room.expiresAt &&
+      room.expiresAt > now
+    ) {
+      const remainingSec = Math.max(1, Math.ceil((room.expiresAt - now) / 1000));
+      list.push({ code, remainingSec });
+    }
+  }
+  list.sort((a, b) => b.remainingSec - a.remainingSec);
+  return list;
+}
 
 function generateRoomCode() {
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -61,10 +81,18 @@ function cleanupSocketRoom(ws) {
   }
 
   if (!room.host && !room.guest) {
+    if (room.expireTimer) {
+      clearTimeout(room.expireTimer);
+      room.expireTimer = null;
+    }
     rooms.delete(code);
     console.log(`[RELAY] Room ${code} deleted (empty). Active rooms: ${rooms.size}`);
   } else if (!room.host && room.guest) {
     // Host left: close out room cleanly so guest returns to lobby
+    if (room.expireTimer) {
+      clearTimeout(room.expireTimer);
+      room.expireTimer = null;
+    }
     room.guest._roomCode = null;
     room.guest._role = null;
     rooms.delete(code);
@@ -72,15 +100,31 @@ function cleanupSocketRoom(ws) {
   }
 }
 
-// HTTP server for cloud health-checks (Render, Fly.io, Railway, etc.)
+// HTTP server for cloud health-checks & public open-rooms listing
 const server = http.createServer((req, res) => {
   const url = (req.url || "/").split("?")[0];
-  if (url === "/" || url === "/health") {
-    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-    res.end(JSON.stringify({ ok: true, service: "pawn-and-draw-relay", rooms: rooms.size }));
+  const corsHeaders = {
+    "Content-Type": "application/json; charset=utf-8",
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, OPTIONS",
+    "Cache-Control": "no-store",
+  };
+  if (req.method === "OPTIONS") {
+    res.writeHead(204, corsHeaders);
+    res.end();
     return;
   }
-  res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
+  if (url === "/" || url === "/health") {
+    res.writeHead(200, corsHeaders);
+    res.end(JSON.stringify({ ok: true, service: "pawn-and-draw-relay", rooms: rooms.size, openRooms: getOpenRoomsList().length }));
+    return;
+  }
+  if (url === "/rooms") {
+    res.writeHead(200, corsHeaders);
+    res.end(JSON.stringify({ ok: true, ttlSec: Math.round(ROOM_WAIT_TIMEOUT_MS / 1000), rooms: getOpenRoomsList() }));
+    return;
+  }
+  res.writeHead(404, corsHeaders);
   res.end(JSON.stringify({ ok: false, error: "Not found" }));
 });
 
@@ -118,11 +162,36 @@ wss.on("connection", (ws) => {
       case "create_room": {
         cleanupSocketRoom(ws);
         const code = generateRoomCode();
-        rooms.set(code, { host: ws, guest: null });
+        const now = Date.now();
+        const expiresAt = now + ROOM_WAIT_TIMEOUT_MS;
+        const roomObj = { host: ws, guest: null, createdAt: now, expiresAt, expireTimer: null };
+        roomObj.expireTimer = setTimeout(() => {
+          const current = rooms.get(code);
+          if (!current || current.guest) {
+            return;
+          }
+          if (current.host && current.host.readyState === WebSocket.OPEN) {
+            current.host._roomCode = null;
+            current.host._role = null;
+            sendJson(current.host, {
+              type: "room_expired",
+              code,
+              message: "Phòng đã hết 30 giây chờ đối thủ.",
+            });
+          }
+          rooms.delete(code);
+          console.log(`[RELAY] Room ${code} expired after ${ROOM_WAIT_TIMEOUT_MS / 1000}s. Active rooms: ${rooms.size}`);
+        }, ROOM_WAIT_TIMEOUT_MS);
+        rooms.set(code, roomObj);
         ws._roomCode = code;
         ws._role = "host";
-        sendJson(ws, { type: "room_created", code });
-        console.log(`[RELAY] Room ${code} created. Active rooms: ${rooms.size}`);
+        sendJson(ws, { type: "room_created", code, ttlSec: Math.round(ROOM_WAIT_TIMEOUT_MS / 1000) });
+        console.log(`[RELAY] Room ${code} created (30s wait). Active rooms: ${rooms.size}`);
+        break;
+      }
+
+      case "list_rooms": {
+        sendJson(ws, { type: "room_list", rooms: getOpenRoomsList() });
         break;
       }
 
@@ -142,6 +211,11 @@ wss.on("connection", (ws) => {
           return;
         }
         cleanupSocketRoom(ws);
+        if (room.expireTimer) {
+          clearTimeout(room.expireTimer);
+          room.expireTimer = null;
+        }
+        room.expiresAt = null;
         room.guest = ws;
         ws._roomCode = rawCode;
         ws._role = "guest";

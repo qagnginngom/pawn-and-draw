@@ -7,6 +7,7 @@ extends Node
 
 # Địa chỉ WebSocket Relay Server đã deploy trên Render
 const RELAY_URL: String = "wss://pawn-and-draw-relay.onrender.com"
+const RELAY_ROOMS_HTTP_URL: String = "https://pawn-and-draw-relay.onrender.com/rooms"
 const CONNECT_TIMEOUT_SEC: float = 55.0 # Allows Render Free tier cold start (30-50s)
 const KEEPALIVE_INTERVAL_SEC: float = 20.0
 
@@ -14,6 +15,7 @@ signal room_created(code: String)
 signal room_joined(code: String)
 signal peer_joined(code: String)
 signal peer_left()
+signal room_expired(message: String)
 signal relay_message(payload: Dictionary)
 signal relay_error(message: String)
 signal connection_failed(message: String)
@@ -22,6 +24,7 @@ signal disconnected()
 var room_code: String = ""
 var role: String = "" # "host" or "guest"
 var is_connected_to_relay: bool = false
+var last_room_ttl_sec: int = 30
 
 var _ws: WebSocketPeer = null
 var _pending_action: String = "" # "create" or "join"
@@ -161,8 +164,13 @@ func _handle_text_packet(txt: String) -> void:
 	match mtype:
 		"room_created":
 			room_code = str(msg.get("code", "")).to_upper()
+			last_room_ttl_sec = int(msg.get("ttlSec", 30))
 			role = "host"
 			room_created.emit(room_code)
+		"room_expired":
+			var exp_msg: String = str(msg.get("message", "Phòng đã hết 30 giây chờ đối thủ."))
+			leave_and_close()
+			room_expired.emit(exp_msg)
 		"room_joined":
 			room_code = str(msg.get("code", "")).to_upper()
 			role = "guest"
