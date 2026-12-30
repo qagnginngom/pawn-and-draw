@@ -40,6 +40,18 @@ jobs:
           unzip -q -j /tmp/templates.tpz "templates/web_*" "templates/version.txt" -d "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}"
           rm -f /tmp/godot.zip /tmp/templates.tpz
 
+      - name: Optimize oversized audio for fast Web loading
+        run: |
+          if [ -f "audio/bgm/bgm.mp3" ] && [ "$(stat -c%s "audio/bgm/bgm.mp3")" -gt 12000000 ]; then
+            ffmpeg -y -i "audio/bgm/bgm.mp3" -vn -ar 44100 -ac 2 -b:a 128k /tmp/bgm_opt.mp3 -loglevel error
+            mv /tmp/bgm_opt.mp3 "audio/bgm/bgm.mp3"
+          fi
+          if [ -f "audio/sfx/bell.wav" ] && [ "$(stat -c%s "audio/sfx/bell.wav")" -gt 2000000 ]; then
+            ffmpeg -y -i "audio/sfx/bell.wav" -vn -ar 44100 -ac 1 -sample_fmt s16 /tmp/bell_opt.wav -loglevel error
+            mv /tmp/bell_opt.wav "audio/sfx/bell.wav"
+          fi
+          ls -lh audio/bgm/bgm.mp3 audio/sfx/bell.wav
+
       - name: Import project assets and export Web build
         run: |
           mkdir -p build/web

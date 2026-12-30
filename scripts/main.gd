@@ -103,6 +103,7 @@ var finisher_dir: FinisherDirector = null
 
 var _shake_strength: float = 0.0
 var _bg_time: float = 0.0
+var _bg_redraw_accum: float = 0.0
 var _last_log: String = "TRẮNG ĐI TRƯỚC!"
 var _pass_turn_available: bool = false
 var _banner_x_offset: float = 0.0
@@ -232,7 +233,7 @@ func _ready() -> void:
 	_setup_lobby()
 	_apply_compact_mode(GameSettings.compact_mode)
 	_connect_multiplayer_signals()
-	_show_lobby("Sẵn sàng! Mở 2 cửa sổ game để test Host/Join với 127.0.0.1.")
+	_show_lobby(GameSettings.text("lobby_hint"))
 
 
 func _process(delta: float) -> void:
@@ -240,7 +241,9 @@ func _process(delta: float) -> void:
 	_bg_pawn_angle += delta * 0.18
 	_bg_king_angle -= delta * 0.11
 	_update_screen_shake(delta)
-	if bg_canvas != null:
+	_bg_redraw_accum += delta
+	if bg_canvas != null and _bg_redraw_accum >= 0.033:
+		_bg_redraw_accum = 0.0
 		bg_canvas.queue_redraw()
 	if not in_lobby:
 		hovered_cell = world_to_cell(get_global_mouse_position())
@@ -248,7 +251,7 @@ func _process(delta: float) -> void:
 		_update_turn_timer_visuals()
 		if board_drawer != null:
 			board_drawer.queue_redraw()
-		if turn_banner_node != null:
+		if turn_banner_node != null and _banner_tween != null and _banner_tween.is_valid():
 			turn_banner_node.queue_redraw()
 
 
@@ -900,17 +903,22 @@ func _draw_persona_backdrop() -> void:
 		_draw_bg_king_silhouette(Vector2(1100.0, 320.0 - drift_y), 142.0, _bg_king_angle, Color(1.0, 1.0, 1.0, sil_alpha * 0.88))
 		_draw_bg_pawn_silhouette(Vector2(370.0 + sin(_bg_time * 0.3) * 26.0, 115.0), 66.0, -_bg_pawn_angle * 1.4, Color(slash_accent.r, slash_accent.g, slash_accent.b, sil_alpha * 0.9))
 
-	# Scrolling cyan halftone dots on left & right wings
+	# Scrolling cyan halftone dots on left & right wings (skip hidden areas under board & card tray)
 	var dot_scroll: float = fmod(_bg_time * 18.0, 44.0)
 	for gx: int in range(0, 31):
 		var px: float = float(gx) * 44.0
-		if not in_lobby and not GameSettings.compact_mode and px > 395.0 and px < 885.0:
-			continue
-		for gy: int in range(-1, 19):
+		var in_board_x: bool = (not in_lobby) and px > 404.0 and px < 876.0
+		var dist_edge: float = 1.0 - clampf(minf(px, 1280.0 - px) / 420.0, 0.0, 1.0)
+		var r: float = 1.8 + dist_edge * 3.4
+		var dot_col: Color = Color(COL_CYAN.r, COL_CYAN.g, COL_CYAN.b, 0.09 + dist_edge * 0.12)
+		for gy: int in range(-1, 18):
 			var py: float = float(gy) * 44.0 + dot_scroll
-			var dist_edge: float = 1.0 - clampf(minf(px, 1280.0 - px) / 420.0, 0.0, 1.0)
-			var r: float = 1.8 + dist_edge * 3.4
-			bg_canvas.draw_circle(Vector2(px, py), r, Color(COL_CYAN.r, COL_CYAN.g, COL_CYAN.b, 0.09 + dist_edge * 0.12))
+			if not in_lobby:
+				if py > 514.0:
+					continue
+				if in_board_x and py > 44.0 and py < 488.0:
+					continue
+			bg_canvas.draw_circle(Vector2(px, py), r, dot_col)
 
 	if not in_lobby:
 		var tray_shadow: PackedVector2Array = PackedVector2Array([
@@ -1462,7 +1470,7 @@ func _setup_hud() -> void:
 	card_fly_layer.add_child(deck_player_ui)
 
 	deck_opp_ui = DeckStackUI.new()
-	deck_opp_ui.position = Vector2(960.0, 48.0)
+	deck_opp_ui.position = Vector2(922.0, 172.0)
 	deck_opp_ui.configure(COL_RED, 0.72)
 	card_fly_layer.add_child(deck_opp_ui)
 
@@ -1622,7 +1630,7 @@ func _draw_top_turn_banner() -> void:
 	var cx: float = 640.0 + _banner_x_offset
 	var top_y: float = 6.0
 	var bot_y: float = 42.0
-	var hw: float = 340.0 if _is_online() else 286.0
+	var hw: float = 304.0 if _is_online() else 286.0
 
 	var sh: PackedVector2Array = PackedVector2Array([
 		Vector2(cx - hw + 18.0, top_y + 6.0),
@@ -4527,6 +4535,8 @@ func _refresh_hud() -> void:
 	panel_black.border_color = COL_RED if b_active else Color("#4a4859")
 	panel_black.shadow_color = COL_RED if b_active else Color("#050507")
 	panel_black.queue_redraw()
+	if turn_banner_node != null:
+		turn_banner_node.queue_redraw()
 
 	if _is_online():
 		lbl_white_role.text = "★ BẠN (HOST)" if local_team == ChessRules.TEAM_WHITE else "ĐỐI THỦ (HOST)"

@@ -8,6 +8,7 @@ extends Node
 # Địa chỉ WebSocket Relay Server đã deploy trên Render
 const RELAY_URL: String = "wss://pawn-and-draw-relay.onrender.com"
 const CONNECT_TIMEOUT_SEC: float = 55.0 # Allows Render Free tier cold start (30-50s)
+const KEEPALIVE_INTERVAL_SEC: float = 20.0
 
 signal room_created(code: String)
 signal room_joined(code: String)
@@ -26,6 +27,7 @@ var _ws: WebSocketPeer = null
 var _pending_action: String = "" # "create" or "join"
 var _pending_code: String = ""
 var _connect_timer: float = 0.0
+var _keepalive_timer: float = 0.0
 var _was_open: bool = false
 
 
@@ -47,6 +49,7 @@ func _process(delta: float) -> void:
 	if state == WebSocketPeer.STATE_OPEN:
 		if not _was_open:
 			_was_open = true
+			_keepalive_timer = 0.0
 			is_connected_to_relay = true
 			if _pending_action == "create":
 				_send_raw({"type": "create_room"})
@@ -54,6 +57,11 @@ func _process(delta: float) -> void:
 				_send_raw({"type": "join_room", "code": _pending_code})
 			_pending_action = ""
 			_pending_code = ""
+
+		_keepalive_timer += delta
+		if _keepalive_timer >= KEEPALIVE_INTERVAL_SEC:
+			_keepalive_timer = 0.0
+			_send_raw({"type": "ping"})
 
 		while _ws != null and _ws.get_available_packet_count() > 0:
 			var pkt: PackedByteArray = _ws.get_packet()
@@ -171,3 +179,5 @@ func _handle_text_packet(txt: String) -> void:
 		"error":
 			var err_msg: String = str(msg.get("message", "Lỗi kết nối server!"))
 			relay_error.emit(err_msg)
+		"pong":
+			pass
