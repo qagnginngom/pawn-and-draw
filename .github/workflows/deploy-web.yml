@@ -42,6 +42,9 @@ jobs:
 
       - name: Optimize oversized audio for fast Web loading
         run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          fi
           if [ -f "audio/bgm/bgm.mp3" ] && [ "$(stat -c%s "audio/bgm/bgm.mp3")" -gt 12000000 ]; then
             ffmpeg -y -i "audio/bgm/bgm.mp3" -vn -ar 44100 -ac 2 -b:a 128k /tmp/bgm_opt.mp3 -loglevel error
             mv /tmp/bgm_opt.mp3 "audio/bgm/bgm.mp3"
