@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -34,7 +34,7 @@ jobs:
           chmod +x "$HOME/.local/bin/godot"
 
           curl -fSL "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz" -o /tmp/templates.tpz
-          unzip -q -j /tmp/templates.tpz "templates/web_*" "templates/version.txt" -d "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}"
+          unzip -q -j /tmp/templates.tpz "templates/web_*" "templates/windows_*" "templates/version.txt" -d "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}"
           rm -f /tmp/godot.zip /tmp/templates.tpz
 
       - name: Optimize oversized audio for fast Web loading
@@ -52,13 +52,25 @@ jobs:
           fi
           ls -lh audio/bgm/bgm.mp3 audio/sfx/bell.wav
 
-      - name: Import project assets and export Web build
+      - name: Import project assets and export Web & Windows builds
         run: |
-          mkdir -p build/web
+          mkdir -p build/web build/win
           "$HOME/.local/bin/godot" --headless --path . --import || true
           "$HOME/.local/bin/godot" --headless --path . --export-release "Web" build/web/index.html
           touch build/web/.nojekyll
-          ls -lh build/web
+          "$HOME/.local/bin/godot" --headless --path . --export-release "Windows Desktop" build/win/PawnAndDraw.exe
+          (cd build/win && zip -q -r ../PawnAndDraw-Windows.zip PawnAndDraw.exe)
+          ls -lh build/web build/PawnAndDraw-Windows.zip
+
+      - name: Publish latest Windows PC release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest build/PawnAndDraw-Windows.zip --clobber
+          else
+            gh release create latest build/PawnAndDraw-Windows.zip --title "Pawn & Draw (Latest PC Build)" --notes "Bản Windows PC (.exe) tự động build từ mã nguồn mới nhất. Giải nén và chạy PawnAndDraw.exe để chơi Online chung với bản Web!"
+          fi
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

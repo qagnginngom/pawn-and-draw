@@ -36,6 +36,7 @@ var join_drawer: Node2D = null
 var ip_input: LineEdit = null
 var btn_connect: PersonaButton = null
 var btn_net_toggle: PersonaButton = null
+var btn_download_pc: PersonaButton = null
 var room_code_box: Node2D = null
 var lbl_room_code: Label = null
 var _lbl_room_ttl: Label = null
@@ -407,6 +408,20 @@ func _build_ui() -> void:
 	btn_net_toggle.visible = not OS.has_feature("web")
 	btn_net_toggle.pressed.connect(_on_net_toggle_pressed)
 	add_child(btn_net_toggle)
+
+	# --- DOWNLOAD PC VERSION BUTTON (shown on Web HTML5 in the empty slot above status) ---
+	btn_download_pc = PersonaButton.new()
+	btn_download_pc.position = Vector2(64.0, 594.0)
+	btn_download_pc.size = Vector2(268.0, 38.0)
+	btn_download_pc.configure("⬇ TẢI BẢN PC (.EXE)", Color("#0d2244"), Color("#ffd447"), Color("#ffd447"), Color("#ffd447"), Color("#061021"), Color("#ffffff"), Color("#040b15"), 13, 10.0)
+	btn_download_pc.visible = OS.has_feature("web")
+	btn_download_pc.pressed.connect(func() -> void:
+		if sfx != null:
+			sfx.play("select", 0.03)
+		OS.shell_open("https://github.com/qagnginngom/pawn-and-draw/releases/latest/download/PawnAndDraw-Windows.zip")
+		set_status("Đang tải bản PC (PawnAndDraw-Windows.zip)... Giải nén và chạy PawnAndDraw.exe!", Color("#ffd447"), false)
+	)
+	add_child(btn_download_pc)
 
 	# --- BOTTOM SLANTED STATUS LINE ---
 	var status_row: HBoxContainer = HBoxContainer.new()
